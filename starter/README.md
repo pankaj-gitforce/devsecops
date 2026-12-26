@@ -26,8 +26,8 @@ and with the same environment:
 python -m app.worker.worker
 ```
 
-For the front end, in a third terminal: `cd app/web`, then `npm install` and
-`npm run dev`.
+For the front end, use Node 22 (tested with 22.24). In a third terminal:
+`cd app/web`, then `npm install` and `npm run dev`.
 
 It uses a local SQLite file unless `DATABASE_URL` is set. Don't edit
 this folder. Copy what you want to change into `solution/`. Files that running

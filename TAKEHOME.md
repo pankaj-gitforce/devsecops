@@ -28,7 +28,7 @@ The work comes in parts. Each part opens as soon as the one before it is in, so 
     git push -u origin main
     ```
 
-3. Keep the repo private the whole time. At the end we read it once, to compare it with what you submitted. If your page names a GitHub user, add that user before you hand in the last part: on GitHub, **Settings**, then **Collaborators**, then **Add people**. On a personal account GitHub gives every collaborator write access and has no read-only choice. We only read, and you can remove the user when you've heard from us. If your page names nobody, there's nothing to add.
+3. Keep the repo private the whole time. At the end we read it once, to compare it with what you submitted. If your page names a GitHub user, add that user before you hand in the last part: on GitHub, **Settings**, then **Collaborators**, then **Add people**. On a personal account GitHub gives every collaborator write access and has no read-only choice. We only read, and you can remove the user when you've heard from us. If you'd rather not add anyone, you can still finish: your submissions are what counts, and we note only that the repo wasn't compared. If your page names nobody, there's nothing to add.
 4. Copy your personal link from the address bar of your page. `submit.py` asks for it, or reads it from `TAKEHOME_LINK`. Don't save the link in a file here.
 
 ## Submitting
@@ -46,6 +46,8 @@ python3 submit.py --zip       writes the same files to submission.zip, to send o
 
 - **What:** `answers/`, `solution/` and `docs/`, up to 4 MB together. Nothing else in this folder is sent.
 - **Never sent, even from there:** packages like `node_modules`, and files that often hold secrets: `.env`, keys, Terraform state and `.tfvars`. `.gitignore` has the same list. If your code needs one of them, add an example, like `.env.example` or `prod.tfvars.example`.
+- **Left out unless you say so:** files that Git ignores, like databases and `dist/` builds that running your work makes. The command lists them each time. If one belongs to your answer, add it with `git add -f`.
+- **Keys and passwords:** if a file looks like it holds one, the command stops before it sends anything and names the file.
 - **`--check` is not local.** It sends the same files as a real submission. The server reads them, answers and doesn't keep them. It notes only that you checked, when, your newest commit id and how many things were missing. It ends with an error code when something is missing.
 - **When:** at the end of each part, and all of them before your deadline. Commit and push first.
 - **Every part counts.** If a section is empty or missing, the server says which, and the next part doesn't open. A part that isn't in by the deadline ends the take-home.
@@ -55,9 +57,9 @@ python3 submit.py --zip       writes the same files to submission.zip, to send o
 ## If your connection drops
 
 1. `python3 submit.py --status` says which part you're on.
-2. If it's the next part, your last one got in. `python3 submit.py --get` fetches the files that are open now. It never changes a file you already have.
+2. If it's the next part, your last one got in. `python3 submit.py --get` fetches the files that are open now. It never changes a file you already have, and it tells you if one in `brief/` or `starter/` differs from ours.
 3. If it's still the same part, submit again. Sending the same work twice does no harm.
-4. If the command can't reach us at all, run `python3 submit.py --zip` and send `submission.zip` on your page. If you make a zip by hand instead, we use only `answers/`, `solution/` and `docs/` from it but we keep the zip as you sent it, so leave out anything private.
+4. If the command can't reach us at all, run `python3 submit.py --zip` and send `submission.zip` on your page. If you make a zip by hand instead, we use only `answers/`, `solution/` and `docs/` from it, without the files named above, and we don't keep the rest.
 
 ## Git
 

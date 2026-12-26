@@ -12,6 +12,7 @@ It asks for your personal link, or reads it from TAKEHOME_LINK. It never saves t
 """
 import argparse
 import getpass
+import hashlib
 import io
 import json
 import os
@@ -21,6 +22,7 @@ import sys
 import urllib.error
 import urllib.request
 import zipfile
+from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -29,37 +31,56 @@ SEND = ("answers", "docs", "solution")       # only what is in these folders is 
 # Never sent, even from those folders. .gitignore has the same list, so your repo and what you submit match.
 FOLDERS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".terraform", ".pulumi",
            ".idea", ".vscode", ".ssh", ".aws", ".azure"}
-SECRETS = re.compile(r"^\.env(\..*)?$|\.(pem|key|pfx|p12|tfstate|tfstate\.backup|tfvars|tfvars\.json)$|^id_(rsa|ed25519)$|^\.(netrc|npmrc|pypirc)$")
-LOOKS_SECRET = re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{36}\b|AccountKey=[A-Za-z0-9+/=]{60,}")
+SECRETS = re.compile(r"^\.env(\..*)?$|\.(pem|key|pfx|p12|tfstate|tfstate\.backup|tfvars|tfvars\.json)$|^id_(rsa|ed25519)$|^\.(netrc|npmrc|pypirc)$", re.I)
+LOOKS_SECRET = re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{36}\b"
+                          rb"|\bsk-[A-Za-z0-9_-]{32,}\b|\bxox[abp]-[A-Za-z0-9-]{20,}\b|AccountKey=[A-Za-z0-9+/=]{60,}")
+# What running your work makes. In a Git repo .gitignore decides, and this is only for a folder that isn't one.
+MADE = re.compile(r"(^|/)dist/|\.(db|sqlite|sqlite3|duckdb)(-wal|-shm|\.wal)?$", re.I)
 FINE = {".env.example", ".env.sample", ".env.template"}
 
 
 # ---------------------------------------------------------------- what is sent
 
 def collect(root):
-    files, left_out = [], []
+    """What is sent, what never is, and what Git ignores."""
+    files, left_out, unseen = [], [], []
+    if in_git():
+        listed = raw("git", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", *SEND).split("\0")
+        skip = {p for p in listed if p}
+        ignored = lambda rel: rel in skip
+    else:
+        ignored = lambda rel: bool(MADE.search(rel))
     for top in SEND:
         if (root / top).is_symlink():
             left_out.append(top + "/")
-            continue
-        walk(root, root / top, files, left_out)
-    return files, left_out
+        elif ignored(top + "/"):
+            unseen.append(top + "/")
+        else:
+            walk(root, root / top, ignored, files, left_out, unseen)
+    return files, left_out, unseen
 
 
-def walk(root, top, files, left_out):
+def walk(root, top, ignored, files, left_out, unseen):
     for folder, names, here in os.walk(top):
         for n in list(names):
             if n in FOLDERS or os.path.islink(os.path.join(folder, n)):
                 names.remove(n)
                 if n != ".git":
                     left_out.append(Path(folder, n).relative_to(root).as_posix() + "/")
+            elif ignored(Path(folder, n).relative_to(root).as_posix() + "/"):
+                names.remove(n)
+                unseen.append(Path(folder, n).relative_to(root).as_posix() + "/")
         names.sort()
         for n in sorted(here):
             path = Path(folder, n)
             rel = path.relative_to(root).as_posix()
             if path.is_symlink() or (SECRETS.search(n) and n not in FINE):
                 left_out.append(rel)
-            elif n != ".DS_Store":
+            elif n == ".DS_Store":
+                continue
+            elif ignored(rel):
+                unseen.append(rel)
+            else:
                 files.append((rel, path.read_bytes()))
 
 
@@ -73,6 +94,12 @@ def raw(*command):
 
 def run(*command):
     return raw(*command).strip()
+
+
+def in_git():
+    """True if this folder is the top of a Git repo."""
+    top = run("git", "rev-parse", "--show-toplevel")
+    return bool(top) and Path(top).resolve() == HERE
 
 
 def uncommitted():
@@ -95,8 +122,7 @@ def git_facts(ask_github=True):
         if got:
             repo = f"https://github.com/{got[1]}/{got[2]}"
             break
-    top = run("git", "rev-parse", "--show-toplevel")
-    if not top or Path(top).resolve() != HERE:
+    if not in_git():
         return {"repo": "", "user": "", "branch": "", "commits": [], "uncommitted": []}
     commits = [dict(zip(("id", "at"), line.split())) for line in run("git", "log", "-500", "--format=%H %cI").splitlines()]
     return {
@@ -155,15 +181,18 @@ def fetch(server):
             if HERE not in path.parents:
                 sys.exit("The server sent a path outside this folder. Nothing more was written.")
             if path.exists():
-                kept += [e.filename] if path.read_bytes() != z.read(e) and e.filename.startswith("brief/") else []
+                same = path.read_bytes().replace(b"\r\n", b"\n") == z.read(e).replace(b"\r\n", b"\n")       # Git may change line endings
+                kept += [e.filename] if not same and e.filename.startswith(("brief/", "starter/")) else []
                 continue
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(z.read(e))
             new.append(e.filename)
     show = [n for n in new if n.startswith(("brief/", "answers/"))]
-    print(f"{len(new)} new files" + (": " + ", ".join(show) + (" and more" if len(show) < len(new) else "") if show else "") if new else "You have every file that is open.")
-    for n in kept:
+    print(f"{len(new)} new files" + (": " + ", ".join(show) + (" and more" if len(show) < len(new) else "") if show else "") if new else "There are no new files.")
+    for n in kept[:20]:
         print("Yours differs from ours, so we left it alone:", n)
+    if kept:
+        print(f"{len(kept)} of your files differ from ours. To get ours, move yours out of the way and run --get again.")
 
 
 def tell(state):
@@ -172,7 +201,7 @@ def tell(state):
     now = next((s["title"] for s in state["steps"] if s["state"] == "now"), "Press Start on your page")
     print(f"Now: {now}." + (f" Deadline: {state['deadline_text']}." if state.get("deadline_text") else ""))
     if state.get("reader"):
-        print(f"Before the last part, add the GitHub user {state['reader']} as a collaborator on your repo. TAKEHOME.md says why.")
+        print(f"Before the last part, add the GitHub user {state['reader']} as a collaborator on your repo, or leave it if you'd rather not. See TAKEHOME.md.")
     if state.get("questions"):
         print("Your page has a few questions for you, with a clock. Open it when you have 15 quiet minutes.")
     elif state.get("checking"):
@@ -186,6 +215,7 @@ def main():
     one = ask.add_mutually_exclusive_group()
     for name in ("preview", "check", "status", "get", "zip"):
         one.add_argument("--" + name, action="store_true")
+    ask.add_argument("--send-anyway", action="store_true", help="send files that look like they hold a password or a key")
     opts = ask.parse_args()
     if opts.status or opts.get:
         server = Server()
@@ -193,17 +223,29 @@ def main():
             fetch(server)
         return tell(server.call("GET", "state"))
 
-    files, left_out = collect(HERE)
-    git = git_facts(ask_github=not opts.preview)
+    archive = HERE / "submission.zip"
+    if opts.zip:
+        archive.unlink(missing_ok=True)     # so an older one can't be sent by mistake if this stops halfway
+    files, left_out, unseen = collect(HERE)
+    offline = opts.preview or opts.zip
+    git = git_facts(ask_github=not offline)
     if opts.preview:
         for rel, body in files:
-            print(f"{len(body):>10,}  {rel}" + ("     This may hold a password or a key" if LOOKS_SECRET.search(body) else ""))
+            print(f"{len(body):>10,}  {rel}")
     if left_out:
         print("Left out:", ", ".join(left_out[:12]) + (f" and {len(left_out) - 12} more" if len(left_out) > 12 else ""))
+    if unseen:
+        print("Also left out, because Git ignores them:" if in_git() else "Also left out, because running your work makes them:", ", ".join(unseen[:40]) + (f" and {len(unseen) - 40} more" if len(unseen) > 40 else ""))
+        print("If one of them belongs to your answer, " + ("add it with git add -f." if in_git() else "make this folder a Git repo and add it with git add -f."))
+    risky = [rel for rel, body in files if LOOKS_SECRET.search(body)]
+    for rel in risky:
+        print("This may hold a password or a key:", rel)
+    if risky and not opts.preview and not opts.send_anyway:
+        sys.exit("Nothing was sent. Take it out, or if it's invented run the same command with --send-anyway.")
     print("GitHub repo:", git["repo"] or "none found. You need one before the end, see TAKEHOME.md.")
-    if opts.preview:
+    if offline:
         print(f"Branch {git['branch'] or 'unknown'}, and the ids and times of {len(git['commits'])} commits")
-        print("GitHub user: looked up only when you submit")
+        print("GitHub user: looked up only when you submit with the command")
     else:
         print("GitHub user:", git["user"] or "not known, the GitHub command line tool isn't signed in. That's fine.")
     if git["uncommitted"]:
@@ -211,23 +253,23 @@ def main():
     data, sizes = pack([(".takehome/git.json", json.dumps(git).encode())] + files)
     print(f"{len(files)} files, {len(data) / 1048576:.2f} MB")
     if len(data) > LIMIT:
-        print(f"That's over the limit of {LIMIT >> 20} MB, so nothing was sent. The largest files are:")
+        print(f"That's over the limit of {LIMIT >> 20} MB, so nothing was sent{' and there is no submission.zip' if opts.zip else ''}. The largest files are:")
         sys.exit("\n".join(f"  {size / 1048576:.1f} MB  {rel}" for size, rel in sizes[:5]))
     if opts.preview:
         return print("This was a preview. Nothing was sent.")
     if opts.zip:
-        (HERE / "submission.zip").write_bytes(data)
-        return print("Wrote submission.zip. Nothing was sent. Send it on your page.")
+        archive.write_bytes(data)
+        return print(f"Wrote submission.zip at {datetime.now():%H:%M}, fingerprint {hashlib.sha256(data).hexdigest()[:16]}. Nothing was sent. Send it on your page.")
 
     server = Server()
     got = server.call("POST", "submit" + ("?check=1" if opts.check else ""), data)
     report = got["report"]
-    for text in report["missing"]:
-        print("Not found:", text)
-    for path in report["secrets"]:
+    for path in sorted(set(report["secrets"]) - set(risky)):
         print("This may hold a password or a key:", path)
     for p in got["problems"]:
         print("Missing:", p["text"])
+    for text in got["notes"]:
+        print("Note:", text)
     if opts.check:
         print("Nothing was handed in, and the server didn't keep the files." + ("" if got["problems"] else " This part looks complete."))
         sys.exit(1 if got["problems"] else 0)
