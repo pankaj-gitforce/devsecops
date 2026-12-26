@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Sends your take-home to our API. TAKEHOME.md says exactly what is sent.
 
-    python3 submit.py --check     ask the server if anything is missing, and hand nothing in
+    python3 submit.py --preview   list every file that would be sent. Sends nothing and needs no link
+    python3 submit.py --check     send your work to the server to ask if anything is missing. Hands nothing in
     python3 submit.py             hand in the part you're on, then fetch the next one
-    python3 submit.py --get       fetch the files of the parts that are open
     python3 submit.py --status    show where you are and your deadline
+    python3 submit.py --get       fetch the files of the parts that are open, for example after a dropped connection
+    python3 submit.py --zip       write the same files to submission.zip, to send on your page if this can't reach us
 
 It asks for your personal link, or reads it from TAKEHOME_LINK. It never saves the link.
 """
@@ -23,9 +25,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 LIMIT = 4 * 1024 * 1024
-FOLDERS = {".git", "node_modules", ".venv", "venv", "env", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".terraform", ".pulumi",
+SEND = ("answers", "docs", "solution")       # only what is in these folders is ever sent
+# Never sent, even from those folders. .gitignore has the same list, so your repo and what you submit match.
+FOLDERS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".terraform", ".pulumi",
            ".idea", ".vscode", ".ssh", ".aws", ".azure"}
-SECRETS = re.compile(r"^\.env(\..*)?$|\.(pem|key|pfx|p12|tfstate|tfstate\.backup)$|^id_(rsa|ed25519)$|^\.(netrc|npmrc|pypirc)$", re.I)
+SECRETS = re.compile(r"^\.env(\..*)?$|\.(pem|key|pfx|p12|tfstate|tfstate\.backup|tfvars|tfvars\.json)$|^id_(rsa|ed25519)$|^\.(netrc|npmrc|pypirc)$")
+LOOKS_SECRET = re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{36}\b|AccountKey=[A-Za-z0-9+/=]{60,}")
 FINE = {".env.example", ".env.sample", ".env.template"}
 
 
@@ -33,7 +38,16 @@ FINE = {".env.example", ".env.sample", ".env.template"}
 
 def collect(root):
     files, left_out = [], []
-    for folder, names, here in os.walk(root):
+    for top in SEND:
+        if (root / top).is_symlink():
+            left_out.append(top + "/")
+            continue
+        walk(root, root / top, files, left_out)
+    return files, left_out
+
+
+def walk(root, top, files, left_out):
+    for folder, names, here in os.walk(top):
         for n in list(names):
             if n in FOLDERS or os.path.islink(os.path.join(folder, n)):
                 names.remove(n)
@@ -47,18 +61,32 @@ def collect(root):
                 left_out.append(rel)
             elif n != ".DS_Store":
                 files.append((rel, path.read_bytes()))
-    return files, left_out
 
 
-def run(*command):
+def raw(*command):
     try:
-        done = subprocess.run(command, cwd=HERE, capture_output=True, text=True, timeout=20)
-        return done.stdout.strip() if done.returncode == 0 else ""
+        done = subprocess.run(command, cwd=HERE, capture_output=True, encoding="utf-8", errors="replace", timeout=20)
+        return done.stdout if done.returncode == 0 else ""
     except (OSError, subprocess.TimeoutExpired):
         return ""
 
 
-def git_facts():
+def run(*command):
+    return raw(*command).strip()
+
+
+def uncommitted():
+    """Names of changed files in the folders we send. With -z Git writes names as they are, and a renamed file's old name follows its new one."""
+    names, parts = [], iter(raw("git", "status", "--porcelain", "-z", "-uall", "--", *SEND).split("\0"))
+    for part in parts:
+        if part:
+            names.append(part[3:])
+            if "R" in part[:2] or "C" in part[:2]:
+                next(parts, None)
+    return names[:200]
+
+
+def git_facts(ask_github=True):
     """The repo's address, your username, and commit ids with their times. No messages, no emails, no tokens."""
     repo = ""
     for name in ["origin"] + run("git", "remote").split():
@@ -73,10 +101,10 @@ def git_facts():
     commits = [dict(zip(("id", "at"), line.split())) for line in run("git", "log", "-500", "--format=%H %cI").splitlines()]
     return {
         "repo": repo,
-        "user": run("gh", "api", "user", "--jq", ".login"),     # asks the GitHub tool for the name only
+        "user": run("gh", "api", "user", "--jq", ".login") if ask_github else "",     # asks the GitHub tool for the name only
         "branch": run("git", "rev-parse", "--abbrev-ref", "HEAD"),
         "commits": commits,
-        "uncommitted": [line[3:] for line in run("git", "status", "--porcelain", "-uall").splitlines()][:200],
+        "uncommitted": uncommitted(),
     }
 
 
@@ -112,10 +140,10 @@ class Server:
             try:
                 text = json.load(e)["error"]
             except (ValueError, KeyError):
-                text = f"the server answered {e.code}. Try again, or send a zip on your page."
+                text = f"the server answered {e.code}. Run --status to see where you are."
             sys.exit("Not accepted: " + text)
         except OSError as e:
-            sys.exit(f"We couldn't reach the server ({getattr(e, 'reason', e)}). Try again, or send a zip on your page.")
+            sys.exit(f"We couldn't reach the server ({getattr(e, 'reason', e)}). Run --status to see where you are, then try again. TAKEHOME.md has the steps.")
 
 
 def fetch(server):
@@ -144,7 +172,7 @@ def tell(state):
     now = next((s["title"] for s in state["steps"] if s["state"] == "now"), "Press Start on your page")
     print(f"Now: {now}." + (f" Deadline: {state['deadline_text']}." if state.get("deadline_text") else ""))
     if state.get("reader"):
-        print(f"Give the GitHub user {state['reader']} read access to your repo, so we can compare it with what you submitted.")
+        print(f"Before the last part, add the GitHub user {state['reader']} as a collaborator on your repo. TAKEHOME.md says why.")
     if state.get("questions"):
         print("Your page has a few questions for you, with a clock. Open it when you have 15 quiet minutes.")
     elif state.get("checking"):
@@ -155,8 +183,9 @@ def tell(state):
 
 def main():
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ("check", "get", "status"):
-        ask.add_argument("--" + name, action="store_true")
+    one = ask.add_mutually_exclusive_group()
+    for name in ("preview", "check", "status", "get", "zip"):
+        one.add_argument("--" + name, action="store_true")
     opts = ask.parse_args()
     if opts.status or opts.get:
         server = Server()
@@ -165,18 +194,30 @@ def main():
         return tell(server.call("GET", "state"))
 
     files, left_out = collect(HERE)
-    git = git_facts()
+    git = git_facts(ask_github=not opts.preview)
+    if opts.preview:
+        for rel, body in files:
+            print(f"{len(body):>10,}  {rel}" + ("     This may hold a password or a key" if LOOKS_SECRET.search(body) else ""))
     if left_out:
         print("Left out:", ", ".join(left_out[:12]) + (f" and {len(left_out) - 12} more" if len(left_out) > 12 else ""))
     print("GitHub repo:", git["repo"] or "none found. You need one before the end, see TAKEHOME.md.")
-    print("GitHub user:", git["user"] or "not known, the GitHub command line tool isn't signed in. That's fine.")
+    if opts.preview:
+        print(f"Branch {git['branch'] or 'unknown'}, and the ids and times of {len(git['commits'])} commits")
+        print("GitHub user: looked up only when you submit")
+    else:
+        print("GitHub user:", git["user"] or "not known, the GitHub command line tool isn't signed in. That's fine.")
     if git["uncommitted"]:
-        print(f"{len(git['uncommitted'])} files aren't committed yet. Commit and push them, so your repo matches what you submit.")
+        print("Not committed yet:", ", ".join(git["uncommitted"][:12]) + (" and more" if len(git["uncommitted"]) > 12 else "") + ". Commit and push, so your repo matches what you submit.")
     data, sizes = pack([(".takehome/git.json", json.dumps(git).encode())] + files)
     print(f"{len(files)} files, {len(data) / 1048576:.2f} MB")
     if len(data) > LIMIT:
         print(f"That's over the limit of {LIMIT >> 20} MB, so nothing was sent. The largest files are:")
         sys.exit("\n".join(f"  {size / 1048576:.1f} MB  {rel}" for size, rel in sizes[:5]))
+    if opts.preview:
+        return print("This was a preview. Nothing was sent.")
+    if opts.zip:
+        (HERE / "submission.zip").write_bytes(data)
+        return print("Wrote submission.zip. Nothing was sent. Send it on your page.")
 
     server = Server()
     got = server.call("POST", "submit" + ("?check=1" if opts.check else ""), data)
@@ -188,7 +229,8 @@ def main():
     for p in got["problems"]:
         print("Missing:", p["text"])
     if opts.check:
-        return print("Nothing was handed in." + ("" if got["problems"] else " This part looks complete."))
+        print("Nothing was handed in, and the server didn't keep the files." + ("" if got["problems"] else " This part looks complete."))
+        sys.exit(1 if got["problems"] else 0)
     print(f"The server received it at {got['received']}. Fingerprint {got['sha256'][:16]}.")
     if got["problems"]:
         sys.exit("This part is not in yet. Fix what's missing and submit again.")

@@ -12,12 +12,23 @@ Run it locally, from this folder (`starter/`):
 
 ```
 python -m venv .venv && . .venv/bin/activate
-pip install fastapi uvicorn python-multipart SQLAlchemy
+pip install -r app/api/requirements.txt
 uvicorn app.api.main:app --port 8000
 ```
 
-On Windows, activate with `.venv\Scripts\activate`. For the front end, in a
-second terminal: `cd app/web`, then `npm install` and `npm run dev`.
+Use Python 3.12 or 3.13. On Windows, activate with `.venv\Scripts\activate`.
 
-It uses a local SQLite file unless `DATABASE_URL` is set. Keep this folder as it
-is. Copy what you want to change into `solution/`.
+When the API is up, start the worker in a second terminal, in the same folder
+and with the same environment:
+
+```
+. .venv/bin/activate
+python -m app.worker.worker
+```
+
+For the front end, in a third terminal: `cd app/web`, then `npm install` and
+`npm run dev`.
+
+It uses a local SQLite file unless `DATABASE_URL` is set. Don't edit
+this folder. Copy what you want to change into `solution/`. Files that running
+it makes, like `openfield.db`, are fine here and are never sent.

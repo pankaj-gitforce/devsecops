@@ -50,6 +50,24 @@
 
 
 
+## How I'll know it works
+
+<!-- What must always be true when this is built, and how you'd check each one. -->
+
+<!-- At least 2. Copy a block to add one. -->
+
+### Check 1
+
+**What must be true:** 
+
+**How I'll check it:** 
+
+### Check 2
+
+**What must be true:** 
+
+**How I'll check it:** 
+
 ## What I'm leaving out
 
 <!-- What you won't build in the time, and what the risk is. -->

@@ -12,8 +12,8 @@ The starter files have the app: a Python API, a small Python worker, a React fro
 
 - **Load:** about 50 bookings an hour. Every Monday at 7 AM the new week opens and around 4,000 people arrive within two minutes. Two people must never get the same slot.
 - **Personal data:** students upload a photo of an ID card for a discount. It must stay in India, be deleted after 30 days, and never appear in logs.
-- **Recovery:** after a serious failure, lose at most 15 minutes of data and be back within an hour.
-- **Releases:** no downtime, and back to the previous version within 10 minutes if one goes wrong, including when it changed the database.
+- **Recovery:** if the main database is lost or can't be used, lose at most 15 minutes of data and be back within an hour. Also say in a sentence or two what happens if the whole Azure region goes down, and what it would cost to cover that.
+- **Releases:** no downtime. If a release goes wrong, the app works as it did before within 10 minutes, and no booking taken since the release is lost. That includes a release that changed the database.
 - **People:** four developers who have never run Kubernetes. They need to see logs in production but shouldn't be able to change anything there by hand. An outside auditor needs to look around for 30 days.
 - **Budget:** 500 US dollars a month for production and 120 for everything else. **You can't afford everything a security checklist would ask for.** Choose, and say what you gave up.
 
