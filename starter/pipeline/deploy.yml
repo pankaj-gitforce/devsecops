@@ -1,0 +1,23 @@
+# The pipeline in use today. It has never been reviewed.
+name: deploy
+on:
+  push:
+permissions: write-all
+jobs:
+  ship:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@master
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}   # subscription Owner, made in 2024
+      - run: pip install -r app/api/requirements.txt
+      - name: Dependency scan
+        run: pip install pip-audit && pip-audit -r app/api/requirements.txt || true
+      - name: Build
+        run: |
+          az acr login --name openfieldacr
+          docker build -t openfieldacr.azurecr.io/api:latest -f app/api/Dockerfile .
+          docker push openfieldacr.azurecr.io/api:latest
+      - name: Release to production
+        run: az containerapp update -n api -g openfield-prod --image openfieldacr.azurecr.io/api:latest
