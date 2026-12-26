@@ -74,7 +74,7 @@ def walk(root, top, ignored, files, left_out, unseen):
         for n in sorted(here):
             path = Path(folder, n)
             rel = path.relative_to(root).as_posix()
-            if path.is_symlink() or (SECRETS.search(n) and n not in FINE):
+            if path.is_symlink() or private(n):
                 left_out.append(rel)
             elif n == ".DS_Store":
                 continue
@@ -96,6 +96,12 @@ def run(*command):
     return raw(*command).strip()
 
 
+def private(rel):
+    """True for a path we never send: a name that often holds a secret, or a folder like node_modules."""
+    *folders, name = rel.rstrip("/").split("/")
+    return bool(FOLDERS & {*folders, name}) or bool(SECRETS.search(name) and name not in FINE)
+
+
 def in_git():
     """True if this folder is the top of a Git repo."""
     top = run("git", "rev-parse", "--show-toplevel")
@@ -103,14 +109,14 @@ def in_git():
 
 
 def uncommitted():
-    """Names of changed files in the folders we send. With -z Git writes names as they are, and a renamed file's old name follows its new one."""
+    """Names of changed files that we send, so nobody is told to push a secret. With -z Git writes names as they are, and a renamed file's old name follows its new one."""
     names, parts = [], iter(raw("git", "status", "--porcelain", "-z", "-uall", "--", *SEND).split("\0"))
     for part in parts:
         if part:
             names.append(part[3:])
             if "R" in part[:2] or "C" in part[:2]:
                 next(parts, None)
-    return names[:200]
+    return [n for n in names if not private(n)][:200]
 
 
 def git_facts(ask_github=True):
